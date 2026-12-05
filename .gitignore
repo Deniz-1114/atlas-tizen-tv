@@ -1,0 +1,10 @@
+# Generated Tizen packages and build output
+*.wgt
+*.tpk
+.buildResult/
+.settings/
+
+# Local editor and OS files
+.DS_Store
+.idea/
+.vscode/

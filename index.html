@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <meta name="theme-color" content="#080a0f">
+    <title>Atlas TV</title>
+    <link rel="stylesheet" href="css/app.css">
+    <!-- Tizen TV supplies this Samsung Product API at install/runtime. The client also has a browser fallback. -->
+    <script src="$WEBAPIS/webapis/webapis.js"></script>
+    <script defer src="js/app.js"></script>
+</head>
+<body>
+    <div id="appShell" class="app-shell">
+        <header class="topbar">
+            <div class="brand-lockup" aria-label="Atlas TV">
+                <img class="brand-mark" src="icon.png" alt="">
+                <span class="brand-name">ATLAS<span class="brand-accent">TV</span></span>
+            </div>
+            <div class="topbar-right">
+                <span id="connectionBadge" class="connection-badge"><i class="status-dot"></i><span>Bağlı değil</span></span>
+                <button class="icon-button focusable" type="button" data-action="devices" aria-label="Telefon veya sunucu seçin" title="Telefon veya sunucu seçin">⌕</button>
+            </div>
+        </header>
+
+        <div class="app-layout">
+            <aside id="sidebar" class="sidebar" aria-label="Ana gezinme">
+                <nav class="nav-list">
+                    <button class="nav-button focusable active" type="button" data-action="tab" data-tab="home"><span class="nav-icon">⌂</span><span>Ana sayfa</span></button>
+                    <button class="nav-button focusable" type="button" data-action="tab" data-tab="live"><span class="nav-icon">◉</span><span>Canlı TV</span></button>
+                    <button class="nav-button focusable" type="button" data-action="tab" data-tab="search"><span class="nav-icon">⌕</span><span>Ara</span></button>
+                    <button class="nav-button focusable" type="button" data-action="tab" data-tab="library"><span class="nav-icon">♡</span><span>Listem</span></button>
+                </nav>
+                <div class="sidebar-bottom">
+                    <div class="phone-status-icon">▣</div>
+                    <div class="phone-status-copy"><strong>Telefon sunucusu</strong><span id="sidebarServer">Cihaz seçin</span></div>
+                    <button class="focusable sidebar-device-button" type="button" data-action="devices" aria-label="Telefonu değiştir">⚙</button>
+                </div>
+            </aside>
+
+            <main class="main-area">
+                <div id="content" class="content" role="main" aria-live="polite"></div>
+            </main>
+        </div>
+
+        <div id="toast" class="toast" role="status" aria-live="polite"></div>
+        <div id="modalRoot"></div>
+    </div>
+
+    <section id="playerLayer" class="player-layer" aria-label="Video oynatıcı" aria-hidden="true">
+        <object id="avPlayerObject" type="application/avplayer" aria-hidden="true"></object>
+        <video id="htmlVideo" playsinline></video>
+        <div class="player-shade"></div>
+        <div id="playerUi" class="player-ui">
+            <div class="player-topline">
+                <button class="player-back focusable" type="button" data-action="player-close"><span>‹</span> Geri</button>
+                <div class="player-heading"><strong id="playerTitle">Atlas TV</strong><span id="playerSubtitle">Bağlanılıyor…</span></div>
+                <span class="player-live-tag" id="playerLiveTag" hidden>CANLI</span>
+            </div>
+            <div id="playerMessage" class="player-message">Telefona bağlanılıyor…</div>
+            <div id="playerControls" class="player-controls">
+                <button class="player-control focusable" type="button" data-action="player-back-15" aria-label="15 saniye geri sar">↶<small>15</small></button>
+                <button id="playPauseButton" class="player-control primary-control focusable" type="button" data-action="player-toggle" aria-label="Duraklat">Ⅱ</button>
+                <button class="player-control focusable" type="button" data-action="player-forward-15" aria-label="15 saniye ileri sar">↷<small>15</small></button>
+                <button class="player-source-button focusable" type="button" data-action="player-sources" aria-label="Yayın sağlayıcısını değiştir">⌁  Kaynak</button>
+                <span class="player-hint" id="playerHint">← / → sar · Kaynak: sağlayıcı seç</span>
+                <button class="player-control close-control focusable" type="button" data-action="player-close" aria-label="Oynatıcıyı kapat">×</button>
+            </div>
+        </div>
+    </section>
+</body>
+</html>
