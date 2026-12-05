@@ -96,7 +96,12 @@ button:focus, input:focus, select:focus { outline: none; }
 .connection-card { border-radius: 24px; padding: 28px; background: linear-gradient(145deg, rgba(26,31,43,.96), rgba(15,18,26,.97)); border: 1px solid rgba(255,255,255,.08); }
 .connection-card h2 { font-size: 21px; margin: 0 0 9px; }
 .connection-card p { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 0 0 21px; }
-.connection-form { display: flex; gap: 10px; }
+.connection-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.connection-auth { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.connection-auth .text-field { width: 100%; }
+.remember-auth { grid-column: 1 / -1; display: flex; align-items: center; gap: 9px; color: #c6cedb; font-size: 12px; cursor: pointer; }
+.remember-auth input { width: 18px; height: 18px; accent-color: var(--accent); }
+.auth-warning { grid-column: 1 / -1; margin: 0 !important; color: var(--muted-2) !important; font-size: 11px !important; line-height: 1.4 !important; }
 .text-field, .select-field { min-width: 0; height: 50px; padding: 0 15px; color: var(--text); background: #0b0e14; border: 1px solid rgba(255,255,255,.13); border-radius: 13px; }
 .connection-form .text-field { flex: 1; }
 .scan-card { min-height: 218px; display: flex; flex-direction: column; }

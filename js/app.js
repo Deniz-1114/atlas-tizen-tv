@@ -9,6 +9,7 @@
     var STORAGE_CONTINUE = 'atlas.tizen.continueWatching';
     var STORAGE_HISTORY = 'atlas.tizen.watchHistory';
     var STORAGE_SEARCH_HISTORY = 'atlas.tizen.searchHistory';
+    var STORAGE_LAN_AUTH = 'atlas.tizen.lanAuth';
     var PAGE_SIZE = 48;
 
     var state = {
@@ -58,6 +59,10 @@
         connectBusy: false,
         inputAddress: '',
         savedServers: [],
+        lanUsername: '',
+        lanPassword: '',
+        authBase: '',
+        rememberLanAuth: false,
         sourceContext: null,
         modalLastFocus: null,
         player: {
@@ -145,8 +150,11 @@
             xhr.open(method, url, true);
             xhr.timeout = options.timeout || 12000;
             xhr.setRequestHeader('Accept', 'application/json');
+            var authHeader = basicAuthorizationHeader(url);
+            if (authHeader) xhr.setRequestHeader('Authorization', authHeader);
             if (options.body !== undefined) xhr.setRequestHeader('Content-Type', 'application/json; charset=utf-8');
             xhr.onload = function () {
+                if (xhr.status === 401) { reject(new Error('Atlas erişimi reddedildi. Telefonun LAN kullanıcı adı ve parolasını kontrol edin.')); return; }
                 var text = xhr.responseText || '';
                 var data;
                 try { data = text ? JSON.parse(text) : {}; }
@@ -189,6 +197,40 @@
 
     function saveStoredList(key, list) {
         try { localStorage.setItem(key, JSON.stringify(list)); } catch (err) {}
+    }
+
+    function readStoredAuth() {
+        try { var value = JSON.parse(localStorage.getItem(STORAGE_LAN_AUTH) || '{}'); return value && typeof value === 'object' ? value : {}; }
+        catch (err) { return {}; }
+    }
+
+    function credentialsFor(base) {
+        var saved = readStoredAuth()[base];
+        return saved && saved.username && saved.password ? saved : null;
+    }
+
+    function rememberCredentials(base, username, password, remember) {
+        var store = readStoredAuth();
+        if (remember && username && password) store[base] = { username: username, password: password };
+        else delete store[base];
+        try { localStorage.setItem(STORAGE_LAN_AUTH, JSON.stringify(store)); } catch (err) {}
+    }
+
+    function basicAuthorizationHeader(url) {
+        if (!state.lanUsername || !state.lanPassword || !state.authBase) return '';
+        try {
+            if (new URL(url).origin !== new URL(state.authBase).origin) return '';
+            return 'Basic ' + btoa(unescape(encodeURIComponent(state.lanUsername + ':' + state.lanPassword)));
+        } catch (err) { return ''; }
+    }
+
+    function playbackUrlWithAuth(url) {
+        if (!state.lanUsername || !state.lanPassword || !state.authBase) return url;
+        try { if (new URL(url).origin !== new URL(state.authBase).origin) return url; } catch (err) { return url; }
+        var protocol = url.indexOf('://');
+        if (protocol < 0) return url;
+        var authorityStart = protocol + 3;
+        return url.slice(0, authorityStart) + encodeURIComponent(state.lanUsername) + ':' + encodeURIComponent(state.lanPassword) + '@' + url.slice(authorityStart);
     }
 
     function toggleLiveFavorite(channel) {
@@ -277,6 +319,7 @@
 
     function forgetServer(base) {
         state.savedServers = state.savedServers.filter(function (item) { return item.url !== base; });
+        rememberCredentials(base, '', '', false);
         saveServers();
         if (localStorage.getItem(STORAGE_LAST) === base) {
             try { localStorage.removeItem(STORAGE_LAST); } catch (err) {}
@@ -341,14 +384,14 @@
                 '<div class="connection-layout">' +
                     '<section class="connection-card">' +
                         '<div class="eyebrow">Elle bağlantı</div><h2>Telefon adresini girin</h2>' +
-                        '<p>Telefonda Atlas Ayarları’nı açıp <b>Yerel Ağ Paylaşımı’nı etkinleştirin</b>. İki cihaz da aynı Wi-Fi ağına bağlı olsun.</p>' +
-                        '<form id="connectForm" class="connection-form"><input id="serverAddress" class="text-field focusable autofocus" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.1.42:8085" value="' + escapeHTML(address) + '"><button class="primary-button focusable" type="submit" ' + (state.connectBusy ? 'disabled' : '') + '>' + (state.connectBusy ? 'Bağlanıyor…' : 'Bağlan') + '</button></form>' +
+                        '<p>Telefonda Atlas Ayarları’ndan <b>Yerel Ağ Paylaşımı</b>nı açın. Koruma etkinse LAN kullanıcı adı ve parolasını da girin.</p>' +
+                        '<form id="connectForm" class="connection-form"><input id="serverAddress" class="text-field focusable autofocus" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.1.42:8085" value="' + escapeHTML(address) + '"><button class="primary-button focusable" type="submit" ' + (state.connectBusy ? 'disabled' : '') + '>' + (state.connectBusy ? 'Bağlanıyor…' : 'Bağlan') + '</button><div class="connection-auth"><input id="lanUsername" class="text-field focusable" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="LAN kullanıcı adı (koruma açıksa)" value="' + escapeHTML(state.lanUsername) + '"><input id="lanPassword" class="text-field focusable" type="password" autocomplete="current-password" placeholder="LAN parolası" value="' + escapeHTML(state.lanPassword) + '"></div><label class="remember-auth"><input id="rememberLanAuth" type="checkbox" ' + (state.rememberLanAuth ? 'checked' : '') + '> Bu TV’de kimlik bilgilerimi hatırla</label><p class="auth-warning">LAN erişim bilgileri profil PIN’inizden farklıdır. Parola TV’de yerel olarak saklanır. HTTP Basic Auth trafiği şifrelemez; yalnızca güvendiğiniz ev ağında kullanın.</p></form>' +
                         '<div class="device-tips"><div class="tip"><b>1 · Atlas’ı başlatın</b><span>Android telefonunuzda Atlas’ı açıp sunucuyu başlatın.</span></div><div class="tip"><b>2 · Yerel ağda paylaşın</b><span>Atlas Ayarları’ndan Yerel Ağ Paylaşımı’nı etkinleştirin.</span></div><div class="tip"><b>3 · Aynı Wi-Fi ağı</b><span>TV ve telefon aynı yerel ağa bağlı olmalı.</span></div></div>' +
                         savedMarkup +
                     '</section>' +
                     '<section class="connection-card scan-card">' +
                         '<div class="eyebrow">Otomatik bulma</div><div class="scan-heading"><h2>Bu ağda Atlas’ı bulun</h2><button class="secondary-button focusable" type="button" data-action="scan" ' + (state.scanBusy ? 'disabled' : '') + '>' + (state.scanBusy ? 'Aranıyor…' : '⌕  Telefonu bul') + '</button></div>' +
-                        '<p>Otomatik bulma, yerel ağda 8085 bağlantı noktasındaki Atlas sunucusunu arar. Yönlendiriciniz cihazların bulunmasını engelliyorsa adresi elle girin.</p>' +
+                        '<p>Otomatik bulma, kimlik doğrulaması gerektirmeyen Atlas sunucularını bulabilir. LAN korumalı telefonlar için adresi ve LAN kullanıcı adı/parolasını elle girin.</p>' +
                         '<div id="scanDetail" class="scan-detail">' + escapeHTML(progressText) + '</div>' +
                         '<div class="progress-track"><div id="scanProgress" class="progress-bar" style="width:' + progressWidth + '%"></div></div>' +
                         foundMarkup +
@@ -380,6 +423,29 @@
             if (!silent) showDeviceConnectionError(err.message);
             return Promise.reject(err);
         }
+        if (!silent) {
+            var usernameInput = $('#lanUsername');
+            var passwordInput = $('#lanPassword');
+            var rememberInput = $('#rememberLanAuth');
+            var enteredUsername = usernameInput ? usernameInput.value.trim() : state.lanUsername;
+            var enteredPassword = passwordInput ? passwordInput.value : state.lanPassword;
+            var savedCredentials = credentialsFor(base);
+            if (savedCredentials && (!enteredUsername || !enteredPassword || state.authBase !== base)) {
+                state.lanUsername = savedCredentials.username;
+                state.lanPassword = savedCredentials.password;
+                state.rememberLanAuth = true;
+            } else {
+                state.lanUsername = enteredUsername;
+                state.lanPassword = enteredPassword;
+                state.rememberLanAuth = !!(rememberInput && rememberInput.checked);
+            }
+        } else {
+            var storedCredentials = credentialsFor(base);
+            state.lanUsername = storedCredentials ? storedCredentials.username : '';
+            state.lanPassword = storedCredentials ? storedCredentials.password : '';
+            state.rememberLanAuth = !!storedCredentials;
+        }
+        state.authBase = state.lanUsername && state.lanPassword ? base : '';
         state.connectBusy = true;
         state.connectError = '';
         if (!silent) {
@@ -400,6 +466,7 @@
             state.connectBusy = false;
             state.connectError = '';
             rememberServer(base, status);
+            rememberCredentials(base, state.lanUsername, state.lanPassword, state.rememberLanAuth);
             state.screen = 'home';
             setConnectedChrome();
             loadHome(false);
@@ -1096,11 +1163,11 @@
         };
         if (provider) args.provider = provider;
         if (audio) args.audio = audio;
-        return state.base + '/stream/resolve?' + queryString(args);
+        return playbackUrlWithAuth(state.base + '/stream/resolve?' + queryString(args));
     }
 
     function buildLiveStreamUrl(channel, provider) {
-        return state.base + '/live/stream?' + queryString({ id: channel.id, source: provider || undefined });
+        return playbackUrlWithAuth(state.base + '/live/stream?' + queryString({ id: channel.id, source: provider || undefined }));
     }
 
     function startVOD(item, season, episode, provider, audio, resumeMs) {
@@ -1684,6 +1751,7 @@
             if (code === 13) {
                 event.preventDefault();
                 if (activeEl.id === 'serverAddress') connectToServer(activeEl.value, false).catch(function () {});
+                else if (activeEl.id === 'lanUsername' || activeEl.id === 'lanPassword') { var addressField = $('#serverAddress'); connectToServer(addressField ? addressField.value : '', false).catch(function () {}); }
                 else if (activeEl.id === 'searchInput') runSearch(activeEl.value);
                 else leaveTextEntry(activeEl);
                 return;

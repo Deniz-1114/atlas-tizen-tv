@@ -29,6 +29,8 @@ From this project's [latest GitHub Release](../../releases/latest), download the
 
 Keep the phone and TV on the same Wi-Fi/LAN and leave Atlas running on the phone. Launch **Atlas TV** on the Samsung TV and let it discover the server, or enter the phone's IP address from Atlas Settings or Android Wi-Fi details (usually `PHONE-IP:8085`). Android may stop the server if Atlas is force-stopped or restricted by battery-saving settings.
 
+For a LAN-protected phone server, enter the **LAN username and password** configured in Atlas Settings → Server → LAN Access Credentials. These are not the parental/profile PIN. The TV sends HTTP Basic credentials to Atlas API requests and embeds them in AVPlay/HTML playback URLs. Credential saving is opt-in; saved credentials are stored in the TV app's local storage. Basic Auth does not encrypt HTTP traffic, so use it only on a trusted network. Protected servers must be entered manually; subnet discovery cannot authenticate until credentials are supplied.
+
 The TV client checks `GET /api/status` and limits automatic discovery to the TV's local subnet.
 
 ### Build the unsigned release asset
