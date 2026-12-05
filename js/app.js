@@ -5,6 +5,10 @@
     var $$ = function (selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); };
     var STORAGE_LAST = 'atlas.tizen.lastServer';
     var STORAGE_SERVERS = 'atlas.tizen.servers';
+    var STORAGE_FAVORITES = 'atlas.tizen.liveFavorites';
+    var STORAGE_CONTINUE = 'atlas.tizen.continueWatching';
+    var STORAGE_HISTORY = 'atlas.tizen.watchHistory';
+    var STORAGE_SEARCH_HISTORY = 'atlas.tizen.searchHistory';
     var PAGE_SIZE = 48;
 
     var state = {
@@ -23,6 +27,7 @@
         episodeLoading: false,
         library: [],
         libraryLoaded: false,
+        libraryView: 'server',
         searchResults: [],
         searchQuery: '',
         searchLoading: false,
@@ -30,6 +35,13 @@
         liveChannels: [],
         liveChannelById: {},
         liveEPG: {},
+        liveFavorites: [],
+        continueWatching: [],
+        watchHistory: [],
+        recentSearches: [],
+        searchType: 'all',
+        catalog: { title: '', category: '', type: '', genreId: 0, personId: 0, page: 1, items: [], loading: false, error: '' },
+        catalogBackScreen: 'home',
         liveLoaded: false,
         liveLoading: false,
         liveError: '',
@@ -62,7 +74,12 @@
             lastFocus: null,
             sourceContext: null,
             sourcePickerOpen: false,
-            sourceRequestId: 0
+            sourceRequestId: 0,
+            resumeKey: '',
+            resumeItem: null,
+            resumeSeason: 1,
+            resumeEpisode: 1,
+            resumeTimer: null
         }
     };
 
@@ -165,6 +182,51 @@
         });
     }
 
+    function readStoredList(key) {
+        try { var value = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(value) ? value : []; }
+        catch (err) { return []; }
+    }
+
+    function saveStoredList(key, list) {
+        try { localStorage.setItem(key, JSON.stringify(list)); } catch (err) {}
+    }
+
+    function toggleLiveFavorite(channel) {
+        if (!channel) return;
+        var id = String(channel.id);
+        var index = state.liveFavorites.findIndex(function (entry) { return String(entry.id) === id; });
+        if (index >= 0) state.liveFavorites.splice(index, 1);
+        else state.liveFavorites.unshift({ id: id, name: channel.name, logo: channel.logo || '', group: channel.clean_group || channel.group || '' });
+        saveStoredList(STORAGE_FAVORITES, state.liveFavorites);
+        updateLiveGrid();
+    }
+
+    function recordWatchPosition(positionMs) {
+        var player = state.player;
+        if (!player.resumeKey || !player.resumeItem) return;
+        var item = player.resumeItem;
+        var entry = {
+            key: player.resumeKey, id: item.id, type: item.type, title: item.title,
+            year: item.year || '', poster_url: item.poster_url || '', backdrop_url: item.backdrop_url || '',
+            overview: item.overview || '', season: player.resumeSeason, episode: player.resumeEpisode,
+            position_ms: Math.max(0, Math.floor(positionMs || 0)), updated_at: Date.now()
+        };
+        state.continueWatching = [entry].concat(state.continueWatching.filter(function (old) { return old.key !== entry.key; })).slice(0, 30);
+        state.watchHistory = [entry].concat(state.watchHistory.filter(function (old) { return old.key !== entry.key; })).slice(0, 80);
+        saveStoredList(STORAGE_CONTINUE, state.continueWatching);
+        saveStoredList(STORAGE_HISTORY, state.watchHistory);
+    }
+
+    function getContinueEntry(item) {
+        return state.continueWatching.find(function (watch) { return Number(watch.id) === Number(item && item.id) && String(watch.type) === String(item && item.type); }) || null;
+    }
+
+    function getResumePosition(item, season, episode) {
+        var key = String(item.type) + ':' + String(item.id) + ':s' + Number(season || 1) + 'e' + Number(episode || 1);
+        var entry = state.continueWatching.find(function (watch) { return watch.key === key; });
+        return entry ? Number(entry.position_ms || 0) : 0;
+    }
+
     function toast(message, duration) {
         var el = $('#toast');
         if (!el) return;
@@ -230,6 +292,7 @@
         else if (screen === 'live') loadLive(false);
         else if (screen === 'search') renderSearch();
         else if (screen === 'library') loadLibrary(false);
+        else if (screen === 'catalog') renderCatalog();
         focusDefault();
     }
 
@@ -558,10 +621,27 @@
         }).join('') + '</div>';
     }
 
-    function section(title, items, caption) {
+    function section(title, items, caption, category, type) {
         if (!Array.isArray(items) || !items.length) return '';
-        return '<section class="section"><div class="section-heading"><h2>' + escapeHTML(title) + '</h2><span>' + escapeHTML(caption || '') + '</span></div>' + mediaCards(items) + '</section>';
+        var seeAll = '<button class="quiet-button focusable" type="button" data-action="open-catalog" data-title="' + escapeHTML(title) + '" data-category="' + escapeHTML(category || '') + '" data-type="' + escapeHTML(type || '') + '">Tümünü gör  ›</button>';
+        return '<section class="section"><div class="section-heading"><div><h2>' + escapeHTML(title) + '</h2><span>' + escapeHTML(caption || '') + '</span></div>' + seeAll + '</div>' + mediaCards(items) + '</section>';
     }
+
+    function renderContinueWatching() {
+        if (!state.continueWatching.length) return '';
+        var cards = state.continueWatching.slice(0, 12).map(function (entry) {
+            var item = normalizeMedia(entry);
+            if (!item || !item.id) return '';
+            var key = registerMedia(item);
+            var poster = safeUrl(item.poster_url);
+            var progress = Number(entry.position_ms || 0);
+            return '<button class="media-card focusable" type="button" data-action="resume-media" data-key="' + escapeHTML(key) + '" data-season="' + Number(entry.season || 1) + '" data-episode="' + Number(entry.episode || 1) + '"><div class="poster' + (poster ? '' : ' broken') + '">' + (poster ? '<img class="poster-image" src="' + escapeHTML(poster) + '" alt="" loading="lazy">' : '') + '<span class="poster-fallback">' + escapeHTML(item.title) + '</span><span class="resume-badge">Devam et · ' + (progress ? Math.floor(progress / 60000) + ' dk' : 'Başlat') + '</span></div><div class="media-title">' + escapeHTML(item.title) + '</div><div class="media-meta">' + (item.type === 'movie' ? 'Film' : 'S' + Number(entry.season || 1) + ' · B' + Number(entry.episode || 1)) + '</div></button>';
+        }).join('');
+        return '<section class="section"><div class="section-heading"><div><h2>İzlemeye devam et</h2><span>Bu TV’de kaldığınız yerden</span></div></div><div class="media-row">' + cards + '</div></section>';
+    }
+
+    var GENRE_IDS = { 'Aksiyon':28,'Macera':12,'Animasyon':16,'Komedi':35,'Suç':80,'Belgesel':99,'Dram':18,'Aile':10751,'Fantastik':14,'Korku':27,'Gizem':9648,'Romantik':10749,'Bilim Kurgu':878,'Bilim Kurgu & Fantazi':878,'Gerilim':53,'Tarih':36,'Savaş':10752,'Vahşi Batı':37 };
+
 
     function renderHome() {
         if (state.homeError && !state.home) {
@@ -582,13 +662,19 @@
         } else {
             heroMarkup = '<section class="hero"><div class="hero-copy"><div class="eyebrow">Telefona bağlanıldı</div><h1 class="hero-title">Atlas deneyimi büyük ekranda.</h1><p class="hero-overview">Android Atlas sunucunuzdaki filmleri, dizileri, animeleri ve canlı kanalları keşfedin.</p><div class="hero-actions"><button class="primary-button focusable autofocus" type="button" data-action="tab" data-tab="live">◉  Canlı TV’ye göz at</button><button class="secondary-button focusable" type="button" data-action="tab" data-tab="search">İçerik ara</button></div></div></section>';
         }
-        var markup = '<div class="home-page">' + heroMarkup;
-        markup += section('Şu anda gündemde', home.trending, 'Sizin için seçtik');
-        markup += section('Popüler filmler', home.popular_movies, 'Filmler');
-        markup += section('Popüler diziler', home.popular_series, 'Dizi');
-        markup += section('Popüler animeler', home.popular_anime, 'Anime');
-        markup += section('En yüksek puanlı filmler', home.top_rated_movies, 'En yüksek puanlılar');
-        markup += section('En yüksek puanlı diziler', home.top_rated_series, 'En yüksek puanlılar');
+        var allItems = [].concat(home.trending || [], home.popular_movies || [], home.popular_series || [], home.popular_anime || [], home.top_rated_movies || [], home.top_rated_series || []);
+        var genreCounts = {};
+        allItems.forEach(function (entry) { (entry.genres || []).forEach(function (genre) { if (genre) genreCounts[genre] = (genreCounts[genre] || 0) + 1; }); });
+        var genres = Object.keys(genreCounts).sort(function (a,b) { return genreCounts[b] - genreCounts[a]; }).slice(0, 10);
+        if (!genres.length) genres = Object.keys(GENRE_IDS).slice(0, 8);
+        var genreBar = '<section class="genre-discovery"><div class="section-heading"><div><h2>Türe göre keşfet</h2><span>İlgi alanınıza göre katalog</span></div></div><div class="genre-row">' + genres.map(function (genre) { return '<button class="genre-chip focusable" type="button" data-action="open-catalog" data-title="' + escapeHTML(genre) + ' keşfet" data-genre="' + Number(GENRE_IDS[genre] || 28) + '">' + escapeHTML(genre) + '  ›</button>'; }).join('') + '</div></section>';
+        var markup = '<div class="home-page">' + heroMarkup + renderContinueWatching() + genreBar;
+        markup += section('Şu anda gündemde', home.trending, 'Sizin için seçtik', 'trending', '');
+        markup += section('Popüler filmler', home.popular_movies, 'Filmler', 'popular_movies', 'movie');
+        markup += section('Popüler diziler', home.popular_series, 'Dizi', 'popular_series', 'series');
+        markup += section('Popüler animeler', home.popular_anime, 'Anime', 'popular_anime', 'anime');
+        markup += section('En yüksek puanlı filmler', home.top_rated_movies, 'En yüksek puanlılar', 'top_rated_movies', 'movie');
+        markup += section('En yüksek puanlı diziler', home.top_rated_series, 'En yüksek puanlılar', 'top_rated_series', 'series');
         if (!home.hero && !home.trending && !home.popular_movies && !home.popular_series && !home.popular_anime) {
             markup += '<div class="empty-state"><strong>Henüz katalog içeriği yok</strong><p>Telefonun internet bağlantısını kontrol edip Atlas’ı yeniden yükleyin.</p><button class="primary-button focusable" data-action="retry-home">Kataloğu yenile</button></div>';
         }
@@ -597,13 +683,46 @@
         focusDefault();
     }
 
+    function openCatalog(title, category, type, genreId, personId) {
+        state.catalogBackScreen = state.screen === 'details' ? 'details' : 'home';
+        state.catalog = { title: title || 'Keşfet', category: category || '', type: type || '', genreId: Number(genreId || 0), personId: Number(personId || 0), page: 1, items: [], loading: true, error: '', hasMore: true };
+        renderCatalog();
+        loadCatalogPage(1, true);
+    }
+
+    function loadCatalogPage(page, reset) {
+        var c = state.catalog;
+        c.loading = true; c.error = '';
+        if (reset) c.items = [];
+        renderCatalog();
+        var path = c.personId ? '/api/tmdb/person?id=' + c.personId : '/api/tmdb/discover?' + queryString({ category: c.category, type: c.type, genre_id: c.genreId || undefined, page: page });
+        api(path, 45000).then(function (data) {
+            var entries = Array.isArray(data.items) ? data.items : [];
+            c.items = (reset ? entries : c.items.concat(entries)).filter(function (item, index, all) { return all.findIndex(function (v) { return String(v.id) === String(item.id) && (v.type || v.media_type) === (item.type || item.media_type); }) === index; });
+            c.page = page; c.hasMore = entries.length > 0 && !c.personId; c.loading = false; renderCatalog();
+        }).catch(function (err) { c.loading = false; c.error = err.message || 'Katalog yüklenemedi'; renderCatalog(); });
+    }
+
+    function renderCatalog() {
+        var c = state.catalog;
+        var filters = c.genreId ? '<div class="genre-row catalog-filters">' + [['','Tümü'],['movie','Filmler'],['series','Diziler']].map(function (pair) { return '<button class="genre-chip focusable ' + (c.type === pair[0] ? 'selected' : '') + '" type="button" data-action="catalog-type" data-type="' + pair[0] + '">' + pair[1] + '</button>'; }).join('') + '</div>' : '';
+        var cards = c.items.map(function (raw) { var item = normalizeMedia(raw); if (!item || !item.id) return ''; var key = registerMedia(item); var poster = safeUrl(item.poster_url); return '<button class="media-card focusable" type="button" data-action="open-media" data-key="' + escapeHTML(key) + '"><div class="poster' + (poster ? '' : ' broken') + '">' + (poster ? '<img class="poster-image" src="' + escapeHTML(poster) + '" alt="" loading="lazy">' : '') + '<span class="poster-fallback">' + escapeHTML(item.title) + '</span>' + (item.rating ? '<span class="card-rating">★ ' + Number(item.rating).toFixed(1) + '</span>' : '') + '</div><div class="media-title">' + escapeHTML(item.title) + '</div><div class="media-meta">' + escapeHTML(item.year || mediaKind(item)) + '</div></button>'; }).join('');
+        var body = c.error ? '<div class="error-state"><strong>Keşif yüklenemedi</strong><p>' + escapeHTML(c.error) + '</p><button class="primary-button focusable" data-action="catalog-more">Yeniden dene</button></div>' : (cards ? '<div class="results-grid">' + cards + '</div>' : (c.loading ? '<div class="loading-state"><div class="spinner"></div><span>İçerikler yükleniyor…</span></div>' : '<div class="empty-state">Bu kategoride içerik bulunamadı.</div>'));
+        if (!c.error && c.items.length && !c.personId && c.hasMore) body += '<div class="catalog-more"><button class="secondary-button focusable" type="button" data-action="catalog-more" ' + (c.loading ? 'disabled' : '') + '>' + (c.loading ? 'Yükleniyor…' : 'Daha fazla yükle') + '</button></div>';
+        setContent('<div class="catalog-page"><button class="quiet-button focusable autofocus" type="button" data-action="catalog-back">‹  Ana sayfaya dön</button><div class="eyebrow">Atlas kataloğu</div><h1 class="page-heading">' + escapeHTML(c.title) + '</h1><p class="page-subtitle">' + c.items.length + ' içerik · Sayfa ' + c.page + '</p>' + filters + body + '</div>');
+        state.screen = 'catalog'; updateNav(); focusDefault();
+    }
+
     function renderSearch() {
         state.screen = 'search';
         updateNav();
+        var typedResults = state.searchResults.filter(function (raw) { return state.searchType === 'all' || String(raw.type || raw.media_type || 'movie') === state.searchType; });
+        var typeFilters = '<div class="genre-row search-filters">' + [['all','Tümü'],['movie','Filmler'],['series','Diziler'],['anime','Animeler']].map(function (pair) { return '<button class="genre-chip focusable ' + (state.searchType === pair[0] ? 'selected' : '') + '" type="button" data-action="search-type" data-type="' + pair[0] + '">' + pair[1] + '</button>'; }).join('') + '</div>';
+        var recentMarkup = !state.searchQuery && state.recentSearches.length ? '<div class="recent-searches"><strong>Son aramalar</strong>' + state.recentSearches.slice(0, 8).map(function (term) { return '<button class="quiet-button focusable" type="button" data-action="recent-search" data-query="' + escapeHTML(term) + '">↺  ' + escapeHTML(term) + '</button>'; }).join('') + '</div>' : '';
         var resultsMarkup = '';
         if (state.searchLoading) resultsMarkup = '<div class="loading-state"><div class="spinner"></div><strong>Atlas’ta aranıyor…</strong></div>';
         else if (state.searchError) resultsMarkup = '<div class="error-state"><strong>Arama başarısız</strong><p>' + escapeHTML(state.searchError) + '</p></div>';
-        else if (state.searchQuery && state.searchResults.length) resultsMarkup = '<div class="section-heading"><h2>Sonuçlar</h2><span>' + state.searchResults.length + ' eşleşme</span></div><div class="results-grid">' + state.searchResults.map(function (raw) {
+        else if (state.searchQuery && typedResults.length) resultsMarkup = '<div class="section-heading"><h2>Sonuçlar</h2><span>' + typedResults.length + ' eşleşme</span></div><div class="results-grid">' + typedResults.map(function (raw) {
             var item = normalizeMedia(raw);
             if (!item || !item.id) return '';
             var key = registerMedia(item);
@@ -613,7 +732,7 @@
         else if (state.searchQuery) resultsMarkup = '<div class="empty-state"><strong>İçerik bulunamadı</strong><p>Orijinal başlığı veya daha kısa bir arama terimini deneyin.</p></div>';
         else resultsMarkup = '<div class="empty-state"><strong>İzleyecek bir şey bulun</strong><p>Atlas’ta film, dizi ve anime başlıklarını arayın.</p></div>';
 
-        setContent('<div class="search-page"><div class="eyebrow">Katalogda ara</div><h1 class="page-heading">Sıradaki içeriğinizi bulun</h1><p class="page-subtitle">Bağlı Atlas sunucunuzdaki film, dizi ve animeleri keşfedin. Aramak için Enter’a, metin alanından çıkmak için Geri’ye basın.</p><form id="searchForm" class="search-form"><input id="searchInput" class="text-field focusable autofocus" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Başlığa göre ara…" value="' + escapeHTML(state.searchQuery) + '"><button class="primary-button focusable" type="submit">⌕  Ara</button></form><div id="searchResults">' + resultsMarkup + '</div></div>');
+        setContent('<div class="search-page"><div class="eyebrow">Katalogda ara</div><h1 class="page-heading">Sıradaki içeriğinizi bulun</h1><p class="page-subtitle">Bağlı Atlas sunucunuzdaki film, dizi ve animeleri keşfedin. Aramak için Enter’a, metin alanından çıkmak için Geri’ye basın.</p><form id="searchForm" class="search-form"><input id="searchInput" class="text-field focusable autofocus" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Başlığa göre ara…" value="' + escapeHTML(state.searchQuery) + '"><button class="primary-button focusable" type="submit">⌕  Ara</button></form>' + recentMarkup + typeFilters + '<div id="searchResults">' + resultsMarkup + '</div></div>');
         if (state.searchQuery) {
             window.setTimeout(function () {
                 // Do not refocus the text field after submit: some TVs reopen their on-screen keyboard on focus.
@@ -629,6 +748,7 @@
         var term = String(query || '').trim();
         state.searchQuery = term;
         state.searchError = '';
+        if (term) { state.recentSearches = [term].concat(state.recentSearches.filter(function (old) { return old.toLowerCase() !== term.toLowerCase(); })).slice(0, 12); saveStoredList(STORAGE_SEARCH_HISTORY, state.recentSearches); }
         if (!term) {
             state.searchResults = [];
             state.searchLoading = false;
@@ -691,8 +811,9 @@
     function getFilteredChannels() {
         var query = state.liveQuery.toLowerCase().trim();
         return state.liveChannels.filter(function (channel) {
+            if (state.liveGroup === '__favorites__' && !state.liveFavorites.some(function (fav) { return String(fav.id) === String(channel.id); })) return false;
             var group = safeText(channel.clean_group || channel.group, 'Diğer');
-            if (state.liveGroup && group !== state.liveGroup) return false;
+            if (state.liveGroup && state.liveGroup !== '__favorites__' && group !== state.liveGroup) return false;
             if (!query) return true;
             return (String(channel.name || '') + ' ' + String(channel.id || '') + ' ' + group).toLowerCase().indexOf(query) >= 0;
         });
@@ -710,10 +831,10 @@
             var group = safeText(channel.clean_group || channel.group, 'Diğer');
             if (groups.indexOf(group) < 0) groups.push(group);
         });
-        var options = '<option value="">Tüm gruplar</option>' + groups.map(function (group) {
+        var options = '<option value="">Tüm gruplar</option><option value="__favorites__" ' + (state.liveGroup === '__favorites__' ? 'selected' : '') + '>☆ Favori kanallar</option>' + groups.map(function (group) {
             return '<option value="' + escapeHTML(group) + '" ' + (group === state.liveGroup ? 'selected' : '') + '>' + escapeHTML(group) + '</option>';
         }).join('');
-        setContent('<div class="live-page"><div class="eyebrow">Atlas telefonunuzdan canlı yayın</div><h1 class="page-heading">Canlı TV</h1><p class="page-subtitle">Bu TV’de izlemek için bir kanal seçin.</p><div class="live-toolbar"><input id="channelSearch" class="text-field focusable" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Kanal ara…" value="' + escapeHTML(state.liveQuery) + '"><select id="channelGroup" class="select-field focusable" aria-label="Kanalları filtrele">' + options + '</select><span id="liveSummary" class="live-summary"></span></div><div id="channelGrid" class="channel-grid"></div><div id="livePager" class="pager"></div></div>');
+        setContent('<div class="live-page"><div class="eyebrow">Atlas telefonunuzdan canlı yayın</div><h1 class="page-heading">Canlı TV</h1><p class="page-subtitle">Bu TV’de izlemek için bir kanal seçin.</p><div class="live-toolbar"><input id="channelSearch" class="text-field focusable" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Kanal ara…" value="' + escapeHTML(state.liveQuery) + '"><select id="channelGroup" class="select-field focusable" aria-label="Kanalları filtrele">' + options + '</select><button class="secondary-button focusable" type="button" data-action="open-guide">▤  TV Rehberi</button><span id="liveSummary" class="live-summary"></span></div><div id="channelGrid" class="channel-grid"></div><div id="livePager" class="pager"></div></div>');
         updateLiveGrid();
         focusDefault();
     }
@@ -736,7 +857,8 @@
                 var epg = state.liveEPG[channel.id] || state.liveEPG[channel.key] || {};
                 var now = epg.now && epg.now.title ? epg.now.title : safeText(channel.clean_group || channel.group, 'Canlı kanal');
                 var initials = safeText(channel.name, 'TV').split(/\s+/).slice(0, 2).map(function (word) { return word.charAt(0); }).join('').toUpperCase();
-                return '<button class="channel-card focusable" type="button" data-action="play-channel" data-channel="' + escapeHTML(channel.id) + '"><span class="channel-logo-wrap">' + (logo ? '<img class="channel-logo" src="' + escapeHTML(logo) + '" alt="">' : '<span class="channel-logo-fallback">' + escapeHTML(initials) + '</span>') + '</span><span class="channel-name">' + escapeHTML(channel.name) + '</span><span class="channel-now">' + escapeHTML(now) + '</span></button>';
+                var favorite = state.liveFavorites.some(function (fav) { return String(fav.id) === String(channel.id); });
+                return '<div class="channel-card-wrap"><button class="channel-card focusable" type="button" data-action="play-channel" data-channel="' + escapeHTML(channel.id) + '"><span class="channel-logo-wrap">' + (logo ? '<img class="channel-logo" src="' + escapeHTML(logo) + '" alt="">' : '<span class="channel-logo-fallback">' + escapeHTML(initials) + '</span>') + '</span><span class="channel-name">' + escapeHTML(channel.name) + '</span><span class="channel-now">' + escapeHTML(now) + '</span></button><button class="channel-favorite focusable" type="button" data-action="toggle-live-favorite" data-channel="' + escapeHTML(channel.id) + '" aria-label="Favori">' + (favorite ? '★' : '☆') + '</button></div>';
             }).join('');
         }
         var pager = $('#livePager');
@@ -744,6 +866,22 @@
             if (pages > 1) pager.innerHTML = '<button class="quiet-button focusable" type="button" data-action="live-page" data-delta="-1" ' + (state.livePage <= 0 ? 'disabled' : '') + '>‹  Önceki</button><span>Sayfa ' + (state.livePage + 1) + ' / ' + pages + '</span><button class="quiet-button focusable" type="button" data-action="live-page" data-delta="1" ' + (state.livePage >= pages - 1 ? 'disabled' : '') + '>Sonraki  ›</button>';
             else pager.innerHTML = '';
         }
+    }
+
+    function openEPGGuide() {
+        showModal('Canlı TV Rehberi', 'Şu an ve sıradaki programlar. Bir kanalı seçerek izlemeye başlayın.', '<div class="loading-state" style="min-height:150px"><div class="spinner"></div><span>Program rehberi alınıyor…</span></div>');
+        api('/api/live/epg?mode=guide&limit=60', 45000).then(function (data) {
+            var channels = Array.isArray(data.channels) ? data.channels : [];
+            var rows = channels.map(function (row) {
+                var channel = state.liveChannels.find(function (ch) { return String(ch.id) === String(row.channel_id || row.channel_key) || String(ch.key) === String(row.channel_key); });
+                var now = row.programmes && row.programmes[0], next = row.programmes && row.programmes[1];
+                if (!now && !next) return '';
+                var id = channel ? channel.id : (row.channel_id || row.channel_key || '');
+                return '<div class="guide-row"><div class="guide-channel"><strong>' + escapeHTML(row.channel_name || (channel && channel.name) || 'Kanal') + '</strong><span>' + escapeHTML(row.group || '') + '</span></div><div class="guide-program"><strong>Şimdi · ' + escapeHTML(now ? now.title : 'Bilgi yok') + '</strong><span>' + escapeHTML(now ? now.description || '' : '') + '</span></div><div class="guide-program next"><strong>Sonra · ' + escapeHTML(next ? next.title : 'Program bilgisi yok') + '</strong><span>' + escapeHTML(next ? next.description || '' : '') + '</span></div>' + (id ? '<button class="primary-button focusable" data-action="guide-play" data-channel="' + escapeHTML(id) + '">▶ İzle</button>' : '') + '</div>';
+            }).join('');
+            $('#modalRoot .modal-card').innerHTML = '<div class="modal-head"><div><h2>Canlı TV Rehberi</h2><p>Şu an ve sıradaki programlar</p></div><button class="modal-close focusable" type="button" data-action="modal-close">×</button></div>' + (rows ? '<div class="guide-list">' + rows + '</div>' : '<div class="empty-state">Şu anda program rehberi bilgisi bulunamadı.</div>');
+            var first = $('.guide-row .focusable'); if (first) first.focus();
+        }).catch(function (err) { showModal('Rehber yüklenemedi', err.message || 'Program bilgisi alınamadı.', '<button class="primary-button focusable autofocus" data-action="open-guide">Yeniden dene</button>'); });
     }
 
     function loadLibrary(force) {
@@ -777,18 +915,34 @@
     function renderLibrary() {
         state.screen = 'library';
         updateNav();
-        if (!state.library || !state.library.length) {
-            setContent('<div class="eyebrow">Kaydettikleriniz</div><h1 class="page-heading">Listem</h1><p class="page-subtitle">Film ve dizileri daha sonra izlemek için kaydedin.</p><div class="empty-state"><strong>Listeniz boş</strong><p>Bir içeriğin ayrıntılarını açıp “Listeme ekle” seçeneğiyle buraya kaydedin.</p><button class="secondary-button focusable autofocus" type="button" data-action="tab" data-tab="home">Ana sayfaya göz at</button></div>');
-            return;
+        var tabs = [['server','Atlas listem'],['continue','Devam et'],['history','İzleme geçmişi'],['favorites','Favori kanallar']];
+        var tabMarkup = '<div class="library-tabs">' + tabs.map(function (tab) { return '<button class="genre-chip focusable ' + (state.libraryView === tab[0] ? 'selected' : '') + '" type="button" data-action="library-view" data-view="' + tab[0] + '">' + tab[1] + '</button>'; }).join('') + '</div>';
+        if (state.libraryView === 'favorites') {
+            var favorites = state.liveFavorites.map(function (fav) {
+                var channel = state.liveChannelById[fav.id] || fav;
+                var logo = safeUrl(channel.logo);
+                return '<div class="favorite-row"><div class="channel-logo-wrap">' + (logo ? '<img class="channel-logo" src="' + escapeHTML(logo) + '" alt="">' : '<span class="channel-logo-fallback">TV</span>') + '</div><div class="device-copy"><strong>' + escapeHTML(fav.name || channel.name || 'Kanal') + '</strong><span>' + escapeHTML(fav.group || '') + '</span></div><button class="primary-button focusable" data-action="play-channel" data-channel="' + escapeHTML(fav.id) + '">▶ İzle</button><button class="quiet-button focusable" data-action="remove-favorite" data-channel="' + escapeHTML(fav.id) + '">Kaldır</button></div>';
+            }).join('');
+            setContent('<div class="eyebrow">Kişisel koleksiyon</div><h1 class="page-heading">Favori kanallar</h1>' + tabMarkup + (favorites ? '<div class="favorite-list">' + favorites + '</div>' : '<div class="empty-state"><strong>Favori kanal eklenmedi</strong><p>Canlı TV ekranında yıldız simgesini kullanarak kanal ekleyebilirsiniz.</p><button class="secondary-button focusable" data-action="tab" data-tab="live">Canlı TV’yi aç</button></div>'));
+            focusDefault(); return;
         }
-        var markup = state.library.map(function (raw) {
-            var item = libraryMedia(raw);
-            if (!item || !item.id) return '';
-            var key = registerMedia(item);
-            var poster = safeUrl(item.poster_url);
+        if (state.libraryView === 'continue' || state.libraryView === 'history') {
+            var entries = state.libraryView === 'continue' ? state.continueWatching : state.watchHistory;
+            var localCards = entries.map(function (entry) {
+                var item = normalizeMedia(entry); if (!item || !item.id) return '';
+                var key = registerMedia(item), poster = safeUrl(item.poster_url);
+                var action = state.libraryView === 'continue' ? 'resume-media' : 'resume-history';
+                return '<button class="media-card focusable" type="button" data-action="' + action + '" data-key="' + escapeHTML(key) + '" data-season="' + Number(entry.season || 1) + '" data-episode="' + Number(entry.episode || 1) + '"><div class="poster' + (poster ? '' : ' broken') + '">' + (poster ? '<img class="poster-image" src="' + escapeHTML(poster) + '" alt="" loading="lazy">' : '') + '<span class="poster-fallback">' + escapeHTML(item.title) + '</span>' + (state.libraryView === 'continue' ? '<span class="resume-badge">Devam et · ' + Math.floor(Number(entry.position_ms || 0) / 60000) + ' dk</span>' : '') + '</div><div class="media-title">' + escapeHTML(item.title) + '</div><div class="media-meta">' + (item.type === 'movie' ? 'Film' : 'S' + Number(entry.season || 1) + ' · B' + Number(entry.episode || 1)) + '</div></button>';
+            }).join('');
+            setContent('<div class="eyebrow">Kişisel koleksiyon</div><h1 class="page-heading">' + (state.libraryView === 'continue' ? 'İzlemeye devam et' : 'İzleme geçmişi') + '</h1>' + tabMarkup + (localCards ? '<div class="results-grid">' + localCards + '</div>' : '<div class="empty-state"><strong>Henüz içerik yok</strong><p>İzlemeye başladığınız filmler ve bölümler burada görünür.</p></div>') + (state.libraryView === 'history' && entries.length ? '<div class="action-row"><button class="quiet-button focusable" data-action="clear-history">Geçmişi temizle</button></div>' : ''));
+            focusDefault(); return;
+        }
+        var markup = (state.library || []).map(function (raw) {
+            var item = libraryMedia(raw); if (!item || !item.id) return '';
+            var key = registerMedia(item), poster = safeUrl(item.poster_url);
             return '<button class="media-card focusable" type="button" data-action="open-media" data-key="' + escapeHTML(key) + '"><div class="poster' + (poster ? '' : ' broken') + '">' + (poster ? '<img class="poster-image" src="' + escapeHTML(poster) + '" alt="" loading="lazy">' : '') + '<span class="poster-fallback">' + escapeHTML(item.title) + '</span></div><div class="media-title">' + escapeHTML(item.title) + '</div><div class="media-meta">' + escapeHTML(item.year || mediaKind(item)) + ' · ' + escapeHTML(mediaKind(item)) + '</div></button>';
         }).join('');
-        setContent('<div class="eyebrow">Kaydettikleriniz</div><h1 class="page-heading">Listem</h1><p class="page-subtitle">' + state.library.length + ' kaydedilmiş içerik' + '</p><div class="results-grid">' + markup + '</div>');
+        setContent('<div class="eyebrow">Kaydettikleriniz</div><h1 class="page-heading">Listem</h1>' + tabMarkup + '<p class="page-subtitle">' + state.library.length + ' Atlas sunucusuna kaydedilmiş içerik</p>' + (markup ? '<div class="results-grid">' + markup + '</div>' : '<div class="empty-state"><strong>Listeniz boş</strong><p>Bir içeriğin ayrıntılarını açıp “Listeme ekle” seçeneğiyle buraya kaydedin.</p><button class="secondary-button focusable" data-action="tab" data-tab="home">Ana sayfaya göz at</button></div>'));
         focusDefault();
     }
 
@@ -853,14 +1007,16 @@
         if (d.error) {
             seasonsMarkup += '<p class="page-subtitle">Ayrıntılar yenilenemedi: ' + escapeHTML(d.error) + '</p>';
         }
+        var cast = Array.isArray(d.cast) ? d.cast.slice(0, 12) : [];
+        var castMarkup = cast.length ? '<section class="detail-lists"><div class="section-heading"><h2>Oyuncular</h2><span>Filmografi için seçin</span></div><div class="cast-row">' + cast.map(function (member) { var photo = safeUrl(member.profile_url); return '<button class="cast-card focusable" type="button" data-action="open-person" data-person="' + Number(member.id || 0) + '" data-name="' + escapeHTML(member.name || '') + '">' + (photo ? '<img src="' + escapeHTML(photo) + '" alt="">' : '<span class="cast-placeholder">' + escapeHTML((member.name || '?').slice(0,1)) + '</span>') + '<strong>' + escapeHTML(member.name || 'Oyuncu') + '</strong><span>' + escapeHTML(member.character || '') + '</span></button>'; }).join('') + '</div></section>' : '';
         setContent('<div class="detail-page">' +
             (backdrop ? '<img class="detail-backdrop" src="' + escapeHTML(backdrop) + '" alt="">' : '') + '<div class="detail-gradient"></div>' +
             '<div class="detail-content"><button class="quiet-button focusable autofocus" type="button" data-action="detail-back">‹  Geri</button><div class="detail-main">' +
                 (poster ? '<img class="detail-poster" src="' + escapeHTML(poster) + '" alt="' + escapeHTML(title) + '">' : '<div class="detail-poster"></div>') +
                 '<div class="detail-copy"><div class="eyebrow">' + escapeHTML(mediaKind(item)) + '</div><h1>' + escapeHTML(title) + '</h1><div class="hero-meta">' + (rating ? '<span class="rating">★ ' + escapeHTML(rating.toFixed(1)) + '</span>' : '') + (detailValue('year', item.year) ? '<span>' + escapeHTML(detailValue('year', item.year)) + '</span>' : '') + (Number(d.runtime) ? '<span>' + Number(d.runtime) + ' dk</span>' : '') + '</div>' +
                 '<div class="detail-genres">' + genreMarkup + '</div><p class="detail-description">' + escapeHTML(overview) + '</p>' +
-                '<div class="action-row"><button class="primary-button focusable" type="button" data-action="play-media">▶  Oynat</button><button class="secondary-button focusable" type="button" data-action="choose-source">Kaynak seç</button><button class="quiet-button focusable" type="button" data-action="toggle-library">' + (isInLibrary(item) ? '✓  Listemde' : '+  Listeme ekle') + '</button></div></div>' +
-            '</div>' + seasonsMarkup +
+                '<div class="action-row"><button class="primary-button focusable" type="button" data-action="resume-detail">▶  ' + (getContinueEntry(item) ? 'Devam Et' : 'Oynat') + '</button><button class="quiet-button focusable" type="button" data-action="play-media">Baştan Oynat</button><button class="secondary-button focusable" type="button" data-action="choose-source">Kaynak seç</button><button class="quiet-button focusable" type="button" data-action="toggle-library">' + (isInLibrary(item) ? '✓  Listemde' : '+  Listeme ekle') + '</button></div></div>' +
+            '</div>' + seasonsMarkup + castMarkup +
             (Array.isArray(d.recommendations) && d.recommendations.length ? '<div class="detail-lists">' + section('Bunları da beğenebilirsiniz', d.recommendations, 'Öneriler') + '</div>' : '') +
             '</div></div>');
         focusDefault();
@@ -955,10 +1111,16 @@
             kind: 'vod', item: item, season: seasonNumber, episode: episodeNumber,
             provider: provider || '', audio: audio || ''
         };
+        var resumeKey = String(item.type) + ':' + String(item.id) + ':s' + seasonNumber + 'e' + episodeNumber;
+        var resume = resumeMs === undefined || resumeMs === null ? getResumePosition(item, seasonNumber, episodeNumber) : Math.max(0, Number(resumeMs));
         var url = buildVODStreamUrl(item, seasonNumber, episodeNumber, provider, audio);
         var title = item.title;
         var subtitle = mediaKind(item) + (item.type === 'series' || item.type === 'anime' ? ' · Sezon ' + seasonNumber + ' · Bölüm ' + episodeNumber : '');
-        openPlayer(url, title, subtitle, false, null, -1, sourceContext, resumeMs || 0);
+        openPlayer(url, title, subtitle, false, null, -1, sourceContext, resume);
+        state.player.resumeKey = resumeKey; state.player.resumeItem = item; state.player.resumeSeason = seasonNumber; state.player.resumeEpisode = episodeNumber;
+        recordWatchPosition(resume);
+        window.clearInterval(state.player.resumeTimer);
+        state.player.resumeTimer = window.setInterval(function () { if (state.player.active && !state.player.isLive) recordWatchPosition(currentPlaybackPositionMs()); }, 10000);
     }
 
     function startLive(channel, queue, provider) {
@@ -987,6 +1149,7 @@
         state.player.channelQueue = queue || [];
         state.player.channelIndex = index;
         state.player.sourceContext = sourceContext || null;
+        if (isLive) { state.player.resumeKey = ''; state.player.resumeItem = null; window.clearInterval(state.player.resumeTimer); }
         state.player.sourcePickerOpen = false;
         state.player.sourceRequestId += 1;
         state.player.playing = false;
@@ -1319,6 +1482,8 @@
     function closePlayer() {
         if (!state.player.active) return;
         window.clearTimeout(state.player.controlsTimer);
+        if (!state.player.isLive) recordWatchPosition(currentPlaybackPositionMs());
+        window.clearInterval(state.player.resumeTimer);
         try {
             if (state.player.mode === 'avplay' && window.webapis && webapis.avplay) {
                 try { webapis.avplay.stop(); } catch (stopErr) {}
@@ -1350,6 +1515,8 @@
         state.player.sourcePickerOpen = false;
         state.player.sourceRequestId += 1;
         if (lastFocus && document.contains(lastFocus) && typeof lastFocus.focus === 'function') lastFocus.focus();
+        if (state.screen === 'home') renderHome();
+        else if (state.screen === 'library' && (state.libraryView === 'continue' || state.libraryView === 'history')) renderLibrary();
     }
 
     function showModal(title, description, content) {
@@ -1401,6 +1568,7 @@
     function goBack() {
         if ($('#modalRoot').children.length) { closeModal(); return; }
         if (state.player.active) { closePlayer(); return; }
+        if (state.screen === 'catalog') { if (state.catalogBackScreen === 'details') renderDetails(); else setScreen('home'); return; }
         if (state.screen === 'details') {
             var target = state.returnScreen || 'home';
             state.currentMedia = null;
@@ -1553,6 +1721,14 @@
         if (!target) return;
         var action = target.getAttribute('data-action');
         if (action === 'tab') { setScreen(target.getAttribute('data-tab')); return; }
+        if (action === 'search-type') { state.searchType = target.getAttribute('data-type') || 'all'; renderSearch(); return; }
+        if (action === 'recent-search') { runSearch(target.getAttribute('data-query') || ''); return; }
+        if (action === 'open-catalog') { openCatalog(target.getAttribute('data-title'), target.getAttribute('data-category'), target.getAttribute('data-type'), target.getAttribute('data-genre')); return; }
+        if (action === 'catalog-more') { if (state.catalog.error) loadCatalogPage(state.catalog.page || 1, true); else loadCatalogPage(state.catalog.page + 1, false); return; }
+        if (action === 'catalog-back') { if (state.catalogBackScreen === 'details') renderDetails(); else setScreen('home'); return; }
+        if (action === 'catalog-type') { state.catalog.type = target.getAttribute('data-type'); loadCatalogPage(1, true); return; }
+        if (action === 'resume-media') { var resumeItem = state.mediaByKey[target.getAttribute('data-key')]; if (resumeItem) startVOD(resumeItem, target.getAttribute('data-season'), target.getAttribute('data-episode')); return; }
+        if (action === 'resume-detail') { var detailItem = state.currentMedia; if (detailItem) { var resumeEntry = getContinueEntry(detailItem); startVOD(detailItem, resumeEntry ? resumeEntry.season : (state.selectedSeason || 1), resumeEntry ? resumeEntry.episode : 1); } return; }
         if (action === 'devices') { state.connectError = ''; renderDevices(); return; }
         if (action === 'scan') { scanNetwork(); return; }
         if (action === 'connect-found' || action === 'connect-saved') { connectToServer(target.getAttribute('data-base'), false).catch(function () {}); return; }
@@ -1562,13 +1738,21 @@
         if (action === 'retry-home') { loadHome(true); return; }
         if (action === 'retry-live') { loadLive(true); return; }
         if (action === 'retry-library') { loadLibrary(true); return; }
+        if (action === 'library-view') { state.libraryView = target.getAttribute('data-view'); renderLibrary(); return; }
+        if (action === 'remove-favorite') { var removeId = target.getAttribute('data-channel'); state.liveFavorites = state.liveFavorites.filter(function (fav) { return String(fav.id) !== String(removeId); }); saveStoredList(STORAGE_FAVORITES, state.liveFavorites); renderLibrary(); return; }
+        if (action === 'clear-history') { state.watchHistory = []; saveStoredList(STORAGE_HISTORY, []); renderLibrary(); return; }
+        if (action === 'resume-history') { var historyItem = state.mediaByKey[target.getAttribute('data-key')]; if (historyItem) startVOD(historyItem, target.getAttribute('data-season'), target.getAttribute('data-episode'), '', '', 0); return; }
+        if (action === 'open-person') { openCatalog(target.getAttribute('data-name') + ' · Filmografi', '', '', 0, target.getAttribute('data-person')); return; }
         if (action === 'detail-back') { goBack(); return; }
         if (action === 'select-season') { chooseSeason(target.getAttribute('data-season')); return; }
         if (action === 'play-media') { startVOD(state.currentMedia, state.selectedSeason || 1, 1, ''); return; }
         if (action === 'play-episode') { startVOD(state.currentMedia, Number(target.getAttribute('data-season')), Number(target.getAttribute('data-episode')), ''); return; }
         if (action === 'choose-source') { chooseSource(state.currentMedia, state.selectedSeason || 1, 1); return; }
         if (action === 'toggle-library') { toggleLibrary(); return; }
-        if (action === 'play-channel') { var channel = state.liveChannelById[target.getAttribute('data-channel')]; if (channel) startLive(channel, state.filteredChannels); return; }
+        if (action === 'play-channel') { var channel = state.liveChannelById[target.getAttribute('data-channel')] || state.liveFavorites.find(function (fav) { return String(fav.id) === String(target.getAttribute('data-channel')); }); if (channel) startLive(channel, state.filteredChannels); return; }
+        if (action === 'toggle-live-favorite') { toggleLiveFavorite(state.liveChannelById[target.getAttribute('data-channel')]); return; }
+        if (action === 'open-guide') { openEPGGuide(); return; }
+        if (action === 'guide-play') { var guideChannel = state.liveChannelById[target.getAttribute('data-channel')]; closeModal(); if (guideChannel) startLive(guideChannel, state.liveChannels); return; }
         if (action === 'live-page') { state.livePage += Number(target.getAttribute('data-delta') || 0); updateLiveGrid(); return; }
         if (action === 'player-close') { closePlayer(); return; }
         if (action === 'player-sources') { choosePlayerSource(); return; }
@@ -1641,6 +1825,10 @@
 
     function init() {
         loadSavedServers();
+        state.liveFavorites = readStoredList(STORAGE_FAVORITES);
+        state.continueWatching = readStoredList(STORAGE_CONTINUE);
+        state.watchHistory = readStoredList(STORAGE_HISTORY);
+        state.recentSearches = readStoredList(STORAGE_SEARCH_HISTORY);
         setConnectedChrome();
         document.addEventListener('click', onClick);
         document.addEventListener('submit', onSubmit);
