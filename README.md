@@ -12,38 +12,35 @@ A Samsung Smart TV client for the Atlas Android app. The TV talks to the Go serv
 - A **Kaynak** control in the player, similar to the Android app: choose automatic or a specific VOD provider/audio variant, or switch the Live TV source while playback is open. VOD switching resumes near the current position when the TV player allows seeking.
 - Remote-friendly navigation and text entry: Enter submits search/connect, Back exits a text field first, and directional keys can move focus out of a field.
 
-## Phone setup
+## Install
 
-1. Install and open Atlas on the Android phone.
-2. In Atlas **Settings**, enable **Local Network Sharing** (`0.0.0.0:8085`). The default on-device server bound to `127.0.0.1` is private to the phone and cannot be reached by the TV.
-3. Keep the phone and Samsung TV on the same Wi-Fi/LAN. If automatic discovery is blocked, enter the IP shown in Atlas Settings or Android Wi-Fi details, usually as `PHONE-IP:8085`.
-4. Keep Atlas open with its server running while watching. Android may stop a background server if the app/service is force-stopped or the phone is in an aggressive battery-saving mode.
+### 1. Install Atlas on your Android phone
 
-The client checks `GET /api/status` to confirm a discovered address is an Atlas server and does not scan outside the TV's local subnet.
+Download the latest universal release APK (not the debug APK) from the [Atlas Android Releases page](https://github.com/Deniz-1114/atlas-android/releases/latest). Install and open Atlas, then enable **Local Network Sharing** in **Settings**. LAN sharing exposes the phone server on `0.0.0.0:8085`; the default loopback address `127.0.0.1` cannot be reached by the TV.
 
-## Package and install
+### 2. Download and install Atlas TV with Apps2Samsung
 
-### Apps2Samsung (unsigned WGT)
+From this project's [latest GitHub Release](../../releases/latest), download the release asset named exactly **`atlas-tizen-tv-unsigned.wgt`**. Open **Apps2Samsung**, select the downloaded WGT, choose your Samsung TV, and install/flash it using the app's prompts. The WGT is intentionally **unsigned** for this workflow—do not sign it.
 
-From this project folder, run:
+> **Release maintainers:** attach `atlas-tizen-tv-unsigned.wgt` to each Tizen TV GitHub Release using that exact filename so users can find it on the Releases page.
+
+### 3. Connect the TV to the phone
+
+Keep the phone and TV on the same Wi-Fi/LAN and leave Atlas running on the phone. Launch **Atlas TV** on the Samsung TV and let it discover the server, or enter the phone's IP address from Atlas Settings or Android Wi-Fi details (usually `PHONE-IP:8085`). Android may stop the server if Atlas is force-stopped or restricted by battery-saving settings.
+
+The TV client checks `GET /api/status` and limits automatic discovery to the TV's local subnet.
+
+### Build the unsigned release asset
+
+If you are maintaining this project and need to regenerate the release package, run from this project folder:
 
 ```sh
 bash ./package-unsigned.sh
 ```
 
-If this folder is inside the Atlas Android repository, the equivalent command from the Android repository root is `bash ./tizen-tv/package-unsigned.sh`. The script writes `atlas-tizen-tv-unsigned.wgt` next to the standalone project or next to the Android repository, depending on where the project lives. To choose another output path, pass it as the first argument:
+When this project is nested inside the Atlas Android repository, you can instead run `bash ./tizen-tv/package-unsigned.sh` from that repository's root. The script creates `atlas-tizen-tv-unsigned.wgt` and adds no signing metadata. Attach that file to the GitHub Release as described above. The separate `build-wgt.sh` helper invokes Tizen Studio signing and is **not** used for the Apps2Samsung installation path.
 
-```sh
-bash ./package-unsigned.sh /path/to/atlas-tizen-tv-unsigned.wgt
-```
-
-The package is intentionally **unsigned** for the Apps2Samsung workflow. It contains the Tizen web-app files at the WGT root and has no author/distributor signature metadata. Do not use `build-wgt.sh` for this workflow; that helper invokes Tizen Studio's signing step.
-
-### Optional Tizen Studio signed build
-
-For a regular Tizen Developer Mode installation instead, install Tizen Studio with the TV Extensions, create/select a Samsung TV certificate profile, and use `./tizen-tv/build-wgt.sh <your-security-profile>`. That produces a signed WGT and is a separate path from the unsigned Apps2Samsung package.
-
-`config.xml` targets Tizen 4.0 or newer. Playback/container support differs between Samsung TV models; test on the actual TV. The Tizen CLI and a physical Samsung TV were not available in the development environment, so device playback and remote behavior still require on-device testing.
+`config.xml` targets Tizen 4.0 or newer. Playback/container support differs across Samsung TV models. Remote input and playback still need verification on the actual TV.
 
 ## Remote controls
 
@@ -63,7 +60,7 @@ For a regular Tizen Developer Mode installation instead, install Tizen Studio wi
 ├── js/app.js              # Discovery, Atlas API, navigation, AVPlay/HTML5 player
 ├── icon.png               # Atlas logo
 ├── package-unsigned.sh    # WGT package for Apps2Samsung (no signing)
-└── build-wgt.sh           # Optional Tizen Studio signed build
+└── build-wgt.sh           # Separate Tizen Studio signing path; not used by Apps2Samsung
 ```
 
 In the Atlas Android repository these files live under `tizen-tv/`; they can also be used as a standalone GitHub repository root.
