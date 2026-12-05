@@ -6,7 +6,8 @@ A Samsung Smart TV client for the Atlas Android app. The TV talks to the Go serv
 
 - Turkish on-screen UI, with local use of the Atlas logo from the Android repository.
 - Automatic discovery on the TV's local IPv4 subnet (port `8085`) and remembered servers, plus manual phone-address entry.
-- Atlas home catalogue, title search/details, seasons and episodes, My List, Live TV channels and EPG.
+- Atlas home catalogue with genre discovery and paged category/person filmographies, title search/details, cast, recommendations, seasons and episodes, My List, Live TV channels and an EPG guide.
+- TV-local continue-watching, playback position, viewing history, and favourite live channels (stored on the TV browser profile).
 - Live TV via `/live/stream` and movies/episodes via `/stream/resolve`.
 - Samsung AVPlay when available, with an HTML5 video fallback.
 - A **Kaynak** control in the player, similar to the Android app: choose automatic or a specific VOD provider/audio variant, or switch the Live TV source while playback is open. VOD switching resumes near the current position when the TV player allows seeking.
